@@ -1,0 +1,196 @@
+use std::{net::IpAddr, ops::RangeInclusive};
+
+use super::{
+    PacketError, Template,
+    ip::{Endpoints, Packet},
+};
+
+/// the stage at which a security policy applies.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Direction {
+    /// inbound traffic delivered locally.
+    Inbound,
+    /// inbound traffic routed onward after ingress policy evaluation.
+    Forward,
+    /// traffic about to leave the local IPsec boundary.
+    Outbound,
+}
+
+/// the routing decision for an ingress packet, made on its clear IP header.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InboundDirection {
+    /// deliver the packet locally.
+    Local,
+    /// forward the packet to another host.
+    Forward,
+}
+
+impl From<InboundDirection> for Direction {
+    fn from(direction: InboundDirection) -> Self {
+        match direction {
+            InboundDirection::Local => Self::Inbound,
+            InboundDirection::Forward => Self::Forward,
+        }
+    }
+}
+
+/// an IP prefix used by a policy selector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Prefix {
+    address: IpAddr,
+    length: u8,
+}
+
+impl Prefix {
+    /// construct a prefix, ignoring host bits in `address`.
+    pub fn new(address: IpAddr, length: u8) -> Option<Self> {
+        let width = if address.is_ipv4() { 32 } else { 128 };
+        // a prefix longer than its address family cannot be matched.
+        (length <= width).then_some(Self { address, length })
+    }
+
+    /// whether this prefix contains the given address.
+    pub fn contains(self, address: IpAddr) -> bool {
+        match (self.address, address) {
+            (IpAddr::V4(prefix), IpAddr::V4(address)) => {
+                (prefix.to_bits() ^ address.to_bits()).leading_zeros()
+                    >= self.length.into()
+            }
+            (IpAddr::V6(prefix), IpAddr::V6(address)) => {
+                (prefix.to_bits() ^ address.to_bits()).leading_zeros()
+                    >= self.length.into()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// the clear packet fields used to match security policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Flow {
+    /// the IP endpoints visible above IPsec.
+    pub endpoints: Endpoints,
+    /// the upper-layer protocol number after IP extension headers.
+    pub protocol: u8,
+    /// source and destination ports for TCP, UDP, UDP-Lite, SCTP and DCCP.
+    pub ports: Option<(u16, u16)>,
+}
+
+impl Flow {
+    pub(super) fn from_packet(ip: Packet, bytes: &[u8]) -> Result<Self, PacketError> {
+        let ports = match ip.upper.protocol {
+            6 | 17 | 33 | 132 | 136 => {
+                // a truncated transport header must never fall through to a wildcard rule.
+                let [a, b, c, d] = *bytes[ip.upper.offset..]
+                    .first_chunk::<4>()
+                    .ok_or(PacketError::MalformedTransport)?;
+                Some((u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d])))
+            }
+            _ => None,
+        };
+        Ok(Self {
+            endpoints: ip.endpoints,
+            protocol: ip.upper.protocol,
+            ports,
+        })
+    }
+}
+
+/// fields that constrain a policy match, with `None` matching any value.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Selector {
+    /// source address prefix.
+    pub source: Option<Prefix>,
+    /// destination address prefix.
+    pub destination: Option<Prefix>,
+    /// numeric IP protocol.
+    pub protocol: Option<u8>,
+    /// allowed source ports.
+    pub source_ports: Option<RangeInclusive<u16>>,
+    /// allowed destination ports.
+    pub destination_ports: Option<RangeInclusive<u16>>,
+}
+
+impl Selector {
+    fn matches(&self, flow: Flow) -> bool {
+        self.source
+            .is_none_or(|prefix| prefix.contains(flow.endpoints.source()))
+            && self
+                .destination
+                .is_none_or(|prefix| prefix.contains(flow.endpoints.destination()))
+            && self.protocol.is_none_or(|protocol| protocol == flow.protocol)
+            && self.source_ports.as_ref().is_none_or(|ports| {
+                flow.ports.is_some_and(|(source, _)| ports.contains(&source))
+            })
+            && self.destination_ports.as_ref().is_none_or(|ports| {
+                flow.ports
+                    .is_some_and(|(_, destination)| ports.contains(&destination))
+            })
+    }
+}
+
+/// a policy's disposition for matching packets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    /// allow this traffic in the clear.
+    Bypass,
+    /// discard this traffic.
+    Discard,
+    /// require ESP using an association matching this template.
+    Protect(Template),
+}
+
+/// a stable identity chosen by the control plane.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct PolicyId(pub u64);
+
+/// an entry in the security policy database.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Policy {
+    /// the packet processing stage.
+    pub direction: Direction,
+    /// lower values win, with smaller policy IDs breaking ties.
+    pub priority: u32,
+    /// the traffic covered by this rule.
+    pub selector: Selector,
+    /// the result of matching this rule.
+    pub action: Action,
+}
+
+#[derive(Default)]
+pub struct Database {
+    policies: Vec<(PolicyId, Policy)>,
+}
+
+impl Database {
+    pub fn set(&mut self, id: PolicyId, policy: Policy) {
+        self.remove(id);
+        let index = self.policies.partition_point(|(other_id, other)| {
+            (other.direction, other.priority, *other_id)
+                < (policy.direction, policy.priority, id)
+        });
+        self.policies.insert(index, (id, policy));
+    }
+
+    pub fn remove(&mut self, id: PolicyId) -> Option<Policy> {
+        let index = self.policies.iter().position(|(candidate, _)| *candidate == id)?;
+        Some(self.policies.remove(index).1)
+    }
+
+    pub fn lookup(
+        &self,
+        direction: Direction,
+        flow: Flow,
+    ) -> Result<(PolicyId, Action), PacketError> {
+        let start = self
+            .policies
+            .partition_point(|(_, policy)| policy.direction < direction);
+        // RFC 4301 requires an explicit disposition before forwarding a packet.
+        self.policies[start..]
+            .iter()
+            .take_while(|(_, policy)| policy.direction == direction)
+            .find(|(_, policy)| policy.selector.matches(flow))
+            .map(|(id, policy)| (*id, policy.action))
+            .ok_or(PacketError::NoPolicy)
+    }
+}
