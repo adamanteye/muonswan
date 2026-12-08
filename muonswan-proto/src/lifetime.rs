@@ -77,6 +77,7 @@ pub struct State {
     soft: Option<Thresholds>,
     hard: Thresholds,
     pub counters: Counters,
+    pub last_use: Option<Instant>,
 }
 
 impl State {
@@ -85,6 +86,7 @@ impl State {
             soft: Some(Thresholds::new(now, lifetime.soft)?),
             hard: Thresholds::new(now, lifetime.hard)?,
             counters: Counters::default(),
+            last_use: None,
         })
     }
 
@@ -93,7 +95,8 @@ impl State {
         soft.into_iter().chain(self.hard.deadline).min()
     }
 
-    pub fn account(&mut self, bytes: usize) {
+    pub fn account(&mut self, now: Instant, bytes: usize) {
+        self.last_use = Some(now);
         self.counters.packets = self.counters.packets.saturating_add(1);
         self.counters.bytes = self.counters.bytes.saturating_add(bytes as u64);
     }

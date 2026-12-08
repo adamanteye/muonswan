@@ -61,7 +61,20 @@ impl Endpoint {
         key: Key,
     ) -> Result<SaId, ConfigError> {
         self.handle_timeout(now);
-        self.associations.install(self.now, association, key)
+        self.associations.install(self.now, association, key, true)
+    }
+
+    /// install an SA while retaining older outbound SPIs for explicit policies.
+    ///
+    /// unpinned policies select the newest outbound SA for the template.
+    pub fn install_parallel(
+        &mut self,
+        now: Instant,
+        association: Association,
+        key: Key,
+    ) -> Result<SaId, ConfigError> {
+        self.handle_timeout(now);
+        self.associations.install(self.now, association, key, false)
     }
 
     /// remove an SA explicitly, returning whether it was present.
@@ -72,6 +85,16 @@ impl Endpoint {
     /// read the counters of an installed SA.
     pub fn counters(&self, id: SaId) -> Option<Counters> {
         self.associations.counters(id)
+    }
+
+    /// read the last time the association successfully processed ESP.
+    pub fn association_last_use(&self, id: SaId) -> Option<Instant> {
+        self.associations.last_use(id)
+    }
+
+    /// read the last time a packet passed the policy.
+    pub fn policy_last_use(&self, id: PolicyId) -> Option<Instant> {
+        self.policies.last_use(id)
     }
 
     /// retrieve the next SA lifetime deadline, if any.

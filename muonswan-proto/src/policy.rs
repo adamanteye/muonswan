@@ -1,7 +1,7 @@
-use std::{net::IpAddr, ops::RangeInclusive};
+use std::{net::IpAddr, ops::RangeInclusive, time::Instant};
 
 use super::{
-    PacketError, Template,
+    PacketError, Spi, Template,
     ip::{Endpoints, Packet},
 };
 
@@ -138,6 +138,8 @@ pub enum Action {
     Discard,
     /// require ESP using an association matching this template.
     Protect(Template),
+    /// require a particular SPI within the protection template.
+    ProtectSpi(Template, Spi),
 }
 
 /// a stable identity chosen by the control plane.
@@ -159,38 +161,51 @@ pub struct Policy {
 
 #[derive(Default)]
 pub struct Database {
-    policies: Vec<(PolicyId, Policy)>,
+    policies: Vec<Entry>,
+}
+
+pub struct Entry {
+    pub id: PolicyId,
+    pub policy: Policy,
+    pub last_use: Option<Instant>,
 }
 
 impl Database {
     pub fn set(&mut self, id: PolicyId, policy: Policy) {
-        self.remove(id);
-        let index = self.policies.partition_point(|(other_id, other)| {
-            (other.direction, other.priority, *other_id)
+        let last_use = self.take(id).and_then(|entry| entry.last_use);
+        let index = self.policies.partition_point(|entry| {
+            (entry.policy.direction, entry.policy.priority, entry.id)
                 < (policy.direction, policy.priority, id)
         });
-        self.policies.insert(index, (id, policy));
+        self.policies.insert(index, Entry { id, policy, last_use });
     }
 
     pub fn remove(&mut self, id: PolicyId) -> Option<Policy> {
-        let index = self.policies.iter().position(|(candidate, _)| *candidate == id)?;
-        Some(self.policies.remove(index).1)
+        Some(self.take(id)?.policy)
+    }
+
+    fn take(&mut self, id: PolicyId) -> Option<Entry> {
+        let index = self.policies.iter().position(|entry| entry.id == id)?;
+        Some(self.policies.remove(index))
+    }
+
+    pub fn last_use(&self, id: PolicyId) -> Option<Instant> {
+        self.policies.iter().find(|entry| entry.id == id)?.last_use
     }
 
     pub fn lookup(
-        &self,
+        &mut self,
         direction: Direction,
         flow: Flow,
-    ) -> Result<(PolicyId, Action), PacketError> {
+    ) -> Result<&mut Entry, PacketError> {
         let start = self
             .policies
-            .partition_point(|(_, policy)| policy.direction < direction);
+            .partition_point(|entry| entry.policy.direction < direction);
         // RFC 4301 requires an explicit disposition before forwarding a packet.
         self.policies[start..]
-            .iter()
-            .take_while(|(_, policy)| policy.direction == direction)
-            .find(|(_, policy)| policy.selector.matches(flow))
-            .map(|(id, policy)| (*id, policy.action))
+            .iter_mut()
+            .take_while(|entry| entry.policy.direction == direction)
+            .find(|entry| entry.policy.selector.matches(flow))
             .ok_or(PacketError::NoPolicy)
     }
 }

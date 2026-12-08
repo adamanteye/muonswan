@@ -60,15 +60,19 @@ impl Endpoint {
         self.handle_timeout(now);
         let ip = Packet::parse(&packet)?;
         let flow = Flow::from_packet(ip, &packet)?;
-        let (policy, action) = self.policies.lookup(Direction::Outbound, flow)?;
-        match action {
+        let entry = self.policies.lookup(Direction::Outbound, flow)?;
+        let result = match entry.policy.action {
             Action::Bypass => Ok(Outbound::Bypass(packet)),
             Action::Discard => Err(PacketError::Blocked),
-            Action::Protect(template) => {
+            Action::Protect(template) | Action::ProtectSpi(template, _) => {
+                let spi = match entry.policy.action {
+                    Action::ProtectSpi(_, spi) => Some(spi),
+                    _ => None,
+                };
                 let sa = self
                     .associations
-                    .outbound(template)
-                    .ok_or(PacketError::Acquire { policy, template, flow })?;
+                    .outbound(template, spi)
+                    .ok_or(PacketError::Acquire { policy: entry.id, template, flow })?;
                 let id = sa.config.id();
                 let result = wire::protect(&mut packet, ip, sa);
                 let exhausted = sa.exhausted();
@@ -81,7 +85,11 @@ impl Endpoint {
                 result?;
                 Ok(Outbound::Esp { association: id, packet })
             }
+        };
+        if result.is_ok() {
+            entry.last_use = Some(self.now);
         }
+        result
     }
 
     /// receive an IP datagram from the wire and apply ingress policy.
@@ -152,23 +160,29 @@ impl Endpoint {
     }
 
     fn deliver(
-        &self,
+        &mut self,
         packet: Vec<u8>,
         flow: Flow,
         route: impl FnOnce(&Flow) -> InboundDirection,
         protection: Option<(SaId, Template)>,
     ) -> Result<Inbound, PacketError> {
         let direction = route(&flow);
-        let (_, action) = self.policies.lookup(direction.into(), flow)?;
+        let entry = self.policies.lookup(direction.into(), flow)?;
         // ingress policy must agree with the packet's actual protection.
-        let association = match (action, protection) {
+        let association = match (entry.policy.action, protection) {
             (Action::Bypass, None) => None,
             (Action::Protect(required), Some((id, applied))) if required == applied => {
+                Some(id)
+            }
+            (Action::ProtectSpi(required, spi), Some((id, applied)))
+                if required == applied && spi == id.spi =>
+            {
                 Some(id)
             }
             (Action::Discard, _) => return Err(PacketError::Blocked),
             _ => return Err(PacketError::Protection),
         };
+        entry.last_use = Some(self.now);
         Ok(Inbound::Ip { direction, association, packet })
     }
 }

@@ -5,13 +5,13 @@ use std::{
 
 use super::{
     Association, ConfigError, Counters, Encapsulation, Endpoints, Event, Expiry, Key,
-    Mode, SaDirection, SaId, Template, sa::State,
+    Mode, SaDirection, SaId, Spi, Template, sa::State,
 };
 
 #[derive(Default)]
 pub struct Database {
     entries: BTreeMap<SaId, State>,
-    outbound: BTreeMap<Template, SaId>,
+    outbound: BTreeMap<Template, Vec<SaId>>,
     timers: BTreeSet<(Instant, SaId)>,
     events: VecDeque<Event>,
 }
@@ -22,6 +22,7 @@ impl Database {
         now: Instant,
         config: Association,
         key: Key,
+        replace_outbound: bool,
     ) -> Result<SaId, ConfigError> {
         let id = config.id();
         // reinstalling the same live identity could reset its IV or replay state.
@@ -41,20 +42,25 @@ impl Database {
         self.entries.insert(id, state);
         // a rekey that is already hard-expired must not displace the current outbound SA.
         self.evaluate(now, id, false);
-        if config.direction == SaDirection::Outbound
-            && self.entries.contains_key(&id)
-            && let Some(old) = self.outbound.insert(config.template, id)
-        {
-            self.remove(old);
+        if config.direction == SaDirection::Outbound && self.entries.contains_key(&id) {
+            let active = self.outbound.entry(config.template).or_default();
+            let replaced =
+                if replace_outbound { std::mem::take(active) } else { Vec::new() };
+            active.push(id);
+            for old in replaced {
+                self.remove(old);
+            }
         }
         Ok(id)
     }
 
     pub fn remove(&mut self, id: SaId) -> bool {
         let Some(state) = self.entries.remove(&id) else { return false };
-        // removal of an inbound SA or a superseded outbound SA must leave the active SA alone.
-        if self.outbound.get(&state.config.template) == Some(&id) {
-            self.outbound.remove(&state.config.template);
+        if let Some(active) = self.outbound.get_mut(&state.config.template) {
+            active.retain(|candidate| *candidate != id);
+            if active.is_empty() {
+                self.outbound.remove(&state.config.template);
+            }
         }
         if let Some(deadline) = state.lifetime.deadline() {
             self.timers.remove(&(deadline, id));
@@ -84,8 +90,26 @@ impl Database {
         Some(self.entries.get(&id)?.lifetime.counters)
     }
 
-    pub fn outbound(&mut self, template: Template) -> Option<&mut State> {
-        self.entries.get_mut(self.outbound.get(&template)?)
+    pub fn outbound(
+        &mut self,
+        template: Template,
+        spi: Option<Spi>,
+    ) -> Option<&mut State> {
+        let id = match spi {
+            Some(spi) => SaId {
+                direction: SaDirection::Outbound,
+                destination: template.endpoints.destination(),
+                spi,
+            },
+            None => *self.outbound.get(&template)?.last()?,
+        };
+        let state = self.entries.get_mut(&id)?;
+        // an SPI-pinned policy still requires the named protection template.
+        (state.config.template == template).then_some(state)
+    }
+
+    pub fn last_use(&self, id: SaId) -> Option<Instant> {
+        self.entries.get(&id)?.lifetime.last_use
     }
 
     pub fn inbound(
@@ -109,7 +133,7 @@ impl Database {
         exhausted: bool,
     ) {
         if let Some(bytes) = bytes {
-            self.entries.get_mut(&id).unwrap().lifetime.account(bytes);
+            self.entries.get_mut(&id).unwrap().lifetime.account(now, bytes);
         }
         self.evaluate(now, id, exhausted);
     }
