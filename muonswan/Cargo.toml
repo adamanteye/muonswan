@@ -9,8 +9,9 @@ publish = false
 [dependencies]
 bincode = "1.3"
 clap = { version = "4", features = ["derive"] }
-compio = { version = "0.19", features = [
+compio = { version = "=0.20.0-beta.2", default-features = false, features = [
     "async-fd",
+    "io-uring",
     "macros",
     "net",
     "polling",
