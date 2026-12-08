@@ -9,7 +9,14 @@ publish = false
 [dependencies]
 bincode = "1.3"
 clap = { version = "4", features = ["derive"] }
-compio = { version = "0.19", features = ["async-fd", "macros", "net", "polling", "signal", "time"] }
+compio = { version = "0.19", features = [
+    "async-fd",
+    "macros",
+    "net",
+    "polling",
+    "signal",
+    "time",
+] }
 futures = "0.3"
 getrandom = "0.4"
 kernel-rust-protocol = { git = "https://github.com/NickCao/strongswan-kernel-rust", rev = "58fb93f22aa56a94b11fd5a5414cdcac84a50e89" }
