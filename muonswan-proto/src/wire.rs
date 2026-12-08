@@ -1,7 +1,7 @@
 use std::num::NonZeroU16;
 
 use super::{
-    Encapsulation, Endpoints, Mode, PacketError, esp,
+    DontFragment, Encapsulation, Endpoints, Mode, PacketError, TunnelOptions, esp,
     ip::{self, DUMMY, ESP, Packet, UDP},
     sa::State,
 };
@@ -71,7 +71,10 @@ pub fn protect(
         Encapsulation::Native => (prefix_len, ESP),
         Encapsulation::Udp { .. } => (prefix_len + UDP_LEN, UDP),
     };
-    let payload_len = bytes.len() - start;
+    let mut payload_len = bytes.len() - start;
+    if config.template.mode == Mode::Tunnel {
+        payload_len = payload_len.max(usize::from(config.tunnel.tfc_padding));
+    }
     let wire_len = offset + esp::sealed_len(payload_len);
     let length_field = match endpoints {
         Endpoints::V4(..) => wire_len,
@@ -81,11 +84,26 @@ pub fn protect(
     let length_field =
         u16::try_from(length_field).map_err(|_| PacketError::PacketTooLarge)?;
     let sequence = sa.next_sequence()?;
+    let mut class = 0;
+    if config.tunnel.dscp_out {
+        class |= ip.traffic_class & 0xfc;
+    }
+    if config.tunnel.ecn {
+        class |= ip.traffic_class & 3;
+    }
+    let df = match config.tunnel.dont_fragment {
+        DontFragment::Set => true,
+        DontFragment::Clear => false,
+        DontFragment::Copy => match ip.endpoints {
+            Endpoints::V4(..) => bytes[6] & 0x40 != 0,
+            Endpoints::V6(..) => true,
+        },
+    };
     bytes.resize(wire_len, 0);
     bytes.copy_within(start..ip.len, offset + esp::HEADER_LEN);
     match config.template.mode {
         Mode::Transport => bytes[ip.transport.field] = protocol,
-        Mode::Tunnel => write_tunnel_header(bytes, endpoints, ip.traffic_class, protocol),
+        Mode::Tunnel => write_tunnel_header(bytes, endpoints, class, protocol, df),
     }
     rewrite_length(bytes, endpoints, length_field);
     sa.key.seal(
@@ -116,6 +134,7 @@ pub fn restore(
     bytes: &mut Vec<u8>,
     outer: Packet,
     mode: Mode,
+    options: TunnelOptions,
     offset: usize,
     len: usize,
     next: u8,
@@ -145,13 +164,19 @@ pub fn restore(
             // the inner IP length describes the payload before optional TFC padding.
             bytes.copy_within(offset..offset + inner.len, 0);
             bytes.truncate(inner.len);
-            decapsulate_ecn(bytes, inner, outer)?;
+            decapsulate_class(bytes, inner, outer, options)?;
             Ok(inner)
         }
     }
 }
 
-fn write_tunnel_header(bytes: &mut [u8], endpoints: Endpoints, class: u8, protocol: u8) {
+fn write_tunnel_header(
+    bytes: &mut [u8],
+    endpoints: Endpoints,
+    class: u8,
+    protocol: u8,
+    df: bool,
+) {
     const HOP_LIMIT: u8 = 64;
     let header = &mut bytes[..endpoints.header_len()];
     header.fill(0);
@@ -159,7 +184,7 @@ fn write_tunnel_header(bytes: &mut [u8], endpoints: Endpoints, class: u8, protoc
         Endpoints::V4(source, destination) => {
             header[0] = 0x45;
             header[1] = class;
-            header[6] = 0x40; // don't fragment, so oversize packets are handled by PMTU discovery.
+            header[6] = u8::from(df) << 6;
             header[8] = HOP_LIMIT;
             header[9] = protocol;
             header[12..16].copy_from_slice(&source.octets());
@@ -200,10 +225,11 @@ fn udp_checksum(endpoints: Endpoints, udp: &[u8]) -> u16 {
     ip::checksum(udp, addresses + u32::from(UDP) + udp.len() as u32)
 }
 
-fn decapsulate_ecn(
+fn decapsulate_class(
     bytes: &mut [u8],
     inner: Packet,
     outer: Packet,
+    options: TunnelOptions,
 ) -> Result<(), PacketError> {
     const NOT_ECT: u8 = 0;
     const ECT1: u8 = 1;
@@ -211,18 +237,29 @@ fn decapsulate_ecn(
     const CE: u8 = 3;
     let incoming = inner.traffic_class & 3;
     // RFC 6040 propagates congestion only to a congestion-capable inner flow.
-    let ecn = match (incoming, outer.traffic_class & 3) {
-        (NOT_ECT, CE) => return Err(PacketError::Ecn),
-        (ECT0 | ECT1, CE) => CE,
-        (ECT0, ECT1) => ECT1,
-        _ => return Ok(()),
-    };
-    match inner.endpoints {
-        Endpoints::V4(..) => {
-            bytes[1] = (bytes[1] & !3) | ecn;
-            ip::update_v4_checksum(bytes);
+    let ecn = if options.ecn {
+        match (incoming, outer.traffic_class & 3) {
+            (NOT_ECT, CE) => return Err(PacketError::Ecn),
+            (ECT0 | ECT1, CE) => CE,
+            (ECT0, ECT1) => ECT1,
+            _ => incoming,
         }
-        Endpoints::V6(..) => bytes[1] = (bytes[1] & !0x30) | (ecn << 4),
+    } else {
+        incoming
+    };
+    let dscp = if options.dscp_in { outer.traffic_class } else { inner.traffic_class };
+    let class = (dscp & 0xfc) | ecn;
+    if class != inner.traffic_class {
+        match inner.endpoints {
+            Endpoints::V4(..) => {
+                bytes[1] = class;
+                ip::update_v4_checksum(bytes);
+            }
+            Endpoints::V6(..) => {
+                bytes[0] = 0x60 | (class >> 4);
+                bytes[1] = (bytes[1] & 15) | (class << 4);
+            }
+        }
     }
     Ok(())
 }

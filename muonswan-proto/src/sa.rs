@@ -40,6 +40,45 @@ pub enum Mode {
     Tunnel,
 }
 
+/// how an outer IPv4 tunnel header sets the Don't Fragment flag.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DontFragment {
+    /// always set the flag.
+    #[default]
+    Set,
+    /// always clear the flag.
+    Clear,
+    /// copy the inner IPv4 flag, or set it for inner IPv6.
+    Copy,
+}
+
+/// tunnel header settings supplied by the key manager.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TunnelOptions {
+    /// how to set the outer IPv4 Don't Fragment flag.
+    pub dont_fragment: DontFragment,
+    /// propagate ECN between inner and outer headers.
+    pub ecn: bool,
+    /// copy inner DSCP into a new outer header.
+    pub dscp_out: bool,
+    /// copy outer DSCP to the delivered inner header.
+    pub dscp_in: bool,
+    /// minimum ESP payload length for traffic-flow confidentiality in tunnel mode.
+    pub tfc_padding: u16,
+}
+
+impl Default for TunnelOptions {
+    fn default() -> Self {
+        Self {
+            dont_fragment: DontFragment::Set,
+            ecn: true,
+            dscp_out: true,
+            dscp_in: false,
+            tfc_padding: 0,
+        }
+    }
+}
+
 /// the protection required by a policy and provided by a matching association.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Template {
@@ -94,6 +133,8 @@ pub struct Association {
     pub replay_window: ReplayWindowSize,
     /// rekey and retirement thresholds.
     pub lifetime: Lifetime,
+    /// the IP header settings used in tunnel mode.
+    pub tunnel: TunnelOptions,
 }
 
 impl Association {
@@ -109,6 +150,7 @@ impl Association {
             sequence: SequenceMode::default(),
             replay_window: ReplayWindowSize::default(),
             lifetime: Lifetime::default(),
+            tunnel: TunnelOptions::default(),
         }
     }
 

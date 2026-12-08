@@ -148,13 +148,15 @@ impl Endpoint {
             .inbound(id, outer.endpoints, encapsulation)
             .ok_or(PacketError::UnknownAssociation)?;
         let template = sa.config.template;
+        let options = sa.config.tunnel;
         let len = sa.open(data, header)?;
         let (len, next) = esp::trailer(&data[..len])?;
         self.associations.complete(self.now, id, Some(len), false);
         if next == DUMMY {
             return Ok(Inbound::Consumed);
         }
-        let ip = wire::restore(&mut packet, outer, template.mode, offset, len, next)?;
+        let ip =
+            wire::restore(&mut packet, outer, template.mode, options, offset, len, next)?;
         let flow = Flow::from_packet(ip, &packet)?;
         self.deliver(packet, flow, route, Some((id, template)))
     }
