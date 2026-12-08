@@ -1,0 +1,174 @@
+use std::{net::SocketAddr, num::NonZeroU16, time::Instant};
+
+use super::super::{
+    Action, Direction, Encapsulation, Flow, InboundDirection, PacketError, SaDirection,
+    SaId, Template, esp,
+    ip::{DUMMY, ESP, Packet, UDP},
+    wire::{self, UdpPayload},
+};
+use super::Endpoint;
+
+/// a complete IP datagram ready for transmission by the driver.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Outbound {
+    /// the matching policy allowed the unchanged datagram in the clear.
+    Bypass(Vec<u8>),
+    /// the matching policy applied ESP to the packet.
+    Esp {
+        /// the association that sealed the packet.
+        association: SaId,
+        /// the complete IP datagram on the wire.
+        packet: Vec<u8>,
+    },
+}
+
+/// a result of processing an ingress IP datagram.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Inbound {
+    /// the datagram passed ingress policy and can be delivered or forwarded.
+    Ip {
+        /// the direction selected by the driver's routing decision.
+        direction: InboundDirection,
+        /// the authenticated association, if the datagram was protected by ESP.
+        association: Option<SaId>,
+        /// the complete clear IP datagram.
+        packet: Vec<u8>,
+    },
+    /// a UDP-encapsulated IKE message for the key manager.
+    Ike {
+        /// the peer's UDP endpoint.
+        source: SocketAddr,
+        /// the bound local UDP endpoint.
+        destination: SocketAddr,
+        /// the UDP payload following the non-ESP marker.
+        message: Vec<u8>,
+    },
+    /// an authenticated ESP dummy or a NAT keepalive.
+    Consumed,
+}
+
+impl Endpoint {
+    /// apply egress policy and ESP to a complete clear datagram.
+    ///
+    /// an [Acquire error](PacketError::Acquire) supplies the matching policy,
+    /// template and flow to the key manager. the driver controls negotiation retries.
+    pub fn handle_outbound(
+        &mut self,
+        now: Instant,
+        mut packet: Vec<u8>,
+    ) -> Result<Outbound, PacketError> {
+        self.handle_timeout(now);
+        let ip = Packet::parse(&packet)?;
+        let flow = Flow::from_packet(ip, &packet)?;
+        let (policy, action) = self.policies.lookup(Direction::Outbound, flow)?;
+        match action {
+            Action::Bypass => Ok(Outbound::Bypass(packet)),
+            Action::Discard => Err(PacketError::Blocked),
+            Action::Protect(template) => {
+                let sa = self
+                    .associations
+                    .outbound(template)
+                    .ok_or(PacketError::Acquire { policy, template, flow })?;
+                let id = sa.config.id();
+                let result = wire::protect(&mut packet, ip, sa);
+                let exhausted = sa.exhausted();
+                self.associations.complete(
+                    self.now,
+                    id,
+                    result.as_ref().ok().copied(),
+                    exhausted,
+                );
+                result?;
+                Ok(Outbound::Esp { association: id, packet })
+            }
+        }
+    }
+
+    /// receive an IP datagram from the wire and apply ingress policy.
+    ///
+    /// `route` sees the clear flow after ESP authentication and decapsulation. use
+    /// it to choose local or forward policy. the returned datagram has passed policy.
+    pub fn handle_inbound(
+        &mut self,
+        now: Instant,
+        mut packet: Vec<u8>,
+        route: impl FnOnce(&Flow) -> InboundDirection,
+    ) -> Result<Inbound, PacketError> {
+        self.handle_timeout(now);
+        let outer = Packet::parse(&packet)?;
+        let (offset, encapsulation) = match outer.upper.protocol {
+            ESP => (outer.upper.offset, Encapsulation::Native),
+            UDP => {
+                let flow = Flow::from_packet(outer, &packet)?;
+                let address = outer.endpoints.destination();
+                let destination = flow.ports.and_then(|(_, port)| NonZeroU16::new(port));
+                // a UDP binding delegates this local socket to the IPsec key manager.
+                let Some(port) =
+                    destination.filter(|port| self.udp.contains(&(address, *port)))
+                else {
+                    return self.deliver(packet, flow, route, None);
+                };
+                let (source, payload) = wire::udp_payload(outer, &packet)?;
+                match payload {
+                    UdpPayload::Esp { offset } => {
+                        (offset, Encapsulation::Udp { source, destination: port })
+                    }
+                    UdpPayload::Ike { offset } => {
+                        packet.drain(..offset);
+                        let source =
+                            SocketAddr::new(outer.endpoints.source(), source.get());
+                        let destination = SocketAddr::new(address, port.get());
+                        return Ok(Inbound::Ike { source, destination, message: packet });
+                    }
+                    UdpPayload::Keepalive => return Ok(Inbound::Consumed),
+                }
+            }
+            _ => {
+                let flow = Flow::from_packet(outer, &packet)?;
+                return self.deliver(packet, flow, route, None);
+            }
+        };
+        let data = &mut packet[offset..];
+        let header = esp::Header::parse(data)?;
+        let id = SaId {
+            direction: SaDirection::Inbound,
+            destination: outer.endpoints.destination(),
+            spi: header.spi,
+        };
+        let sa = self
+            .associations
+            .inbound(id, outer.endpoints, encapsulation)
+            .ok_or(PacketError::UnknownAssociation)?;
+        let template = sa.config.template;
+        let len = sa.open(data, header)?;
+        let (len, next) = esp::trailer(&data[..len])?;
+        self.associations.complete(self.now, id, Some(len), false);
+        if next == DUMMY {
+            return Ok(Inbound::Consumed);
+        }
+        let ip = wire::restore(&mut packet, outer, template.mode, offset, len, next)?;
+        let flow = Flow::from_packet(ip, &packet)?;
+        self.deliver(packet, flow, route, Some((id, template)))
+    }
+
+    fn deliver(
+        &self,
+        packet: Vec<u8>,
+        flow: Flow,
+        route: impl FnOnce(&Flow) -> InboundDirection,
+        protection: Option<(SaId, Template)>,
+    ) -> Result<Inbound, PacketError> {
+        let direction = route(&flow);
+        let (_, action) = self.policies.lookup(direction.into(), flow)?;
+        // ingress policy must agree with the packet's actual protection.
+        let association = match (action, protection) {
+            (Action::Bypass, None) => None,
+            (Action::Protect(required), Some((id, applied))) if required == applied => {
+                Some(id)
+            }
+            (Action::Discard, _) => return Err(PacketError::Blocked),
+            _ => return Err(PacketError::Protection),
+        };
+        Ok(Inbound::Ip { direction, association, packet })
+    }
+}
