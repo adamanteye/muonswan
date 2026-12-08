@@ -1,5 +1,5 @@
 {
-  description = "MuonSwan Rust development shell";
+  description = "MuonSwan userspace IPsec backend";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.rust-overlay = {
@@ -9,8 +9,46 @@
 
   outputs =
     { nixpkgs, rust-overlay, ... }:
+    let
+      forSystems = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+    in
     {
-      devShells = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
+      packages = forSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          muonswan = pkgs.rustPlatform.buildRustPackage {
+            pname = "muonswan";
+            version = "0.1.0";
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                ./muonswan
+                ./muonswan-proto
+              ];
+            };
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              outputHashes."kernel-rust-protocol-0.1.0" =
+                "sha256-ZazMt5j8O2nLwVioc4ltDeQtBoUCQ8taCaFMGOOr4Es=";
+            };
+            cargoBuildFlags = [ "-p" "muonswan" ];
+            meta = {
+              description = "Userspace IPsec backend for strongSwan kernel-rust";
+              license = pkgs.lib.licenses.gpl2Plus;
+              mainProgram = "muonswan";
+            };
+          };
+        in
+        {
+          inherit muonswan;
+          default = muonswan;
+        }
+      );
+
+      devShells = forSystems (
         system:
         let
           pkgs = import nixpkgs {
