@@ -8,11 +8,18 @@
   };
 
   outputs =
-    { nixpkgs, rust-overlay, ... }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+      ...
+    }:
     let
       forSystems = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
     in
     {
+      nixosModules.default = import ./contrib/nixos.nix self;
+
       packages = forSystems (
         system:
         let
@@ -25,6 +32,7 @@
               fileset = pkgs.lib.fileset.unions [
                 ./Cargo.toml
                 ./Cargo.lock
+                ./contrib/muonswan.service
                 ./muonswan
                 ./muonswan-proto
               ];
@@ -35,6 +43,11 @@
                 "sha256-ZazMt5j8O2nLwVioc4ltDeQtBoUCQ8taCaFMGOOr4Es=";
             };
             cargoBuildFlags = [ "-p" "muonswan" ];
+            postInstall = ''
+              install -Dm644 contrib/muonswan.service "$out/lib/systemd/system/muonswan.service"
+              substituteInPlace "$out/lib/systemd/system/muonswan.service" \
+                --replace-fail 'ExecStart=muonswan ' "ExecStart=$out/bin/muonswan "
+            '';
             meta = {
               description = "Userspace IPsec backend for strongSwan kernel-rust";
               license = pkgs.lib.licenses.gpl2Plus;

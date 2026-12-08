@@ -1,0 +1,20 @@
+[Unit]
+Description=MuonSwan userspace IPsec backend
+
+[Service]
+Type=notify
+ExecStart=muonswan --socket %t/muonswan/kernel.sock
+DynamicUser=yes
+RuntimeDirectory=muonswan
+RuntimeDirectoryMode=0750
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target
