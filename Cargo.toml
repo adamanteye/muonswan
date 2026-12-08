@@ -1,0 +1,3 @@
+[workspace]
+members = ["muonswan-proto"]
+resolver = "3"

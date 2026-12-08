@@ -1,0 +1,10 @@
+[package]
+name = "muonswan-proto"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "sans-io IPsec packet processing"
+
+[dependencies]
+ring = "0.17.14"
+thiserror = "2"
