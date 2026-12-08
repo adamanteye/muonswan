@@ -1,0 +1,174 @@
+//! drive TUN packets, raw-IP receives and protocol deadlines on compio.
+
+use std::{
+    cell::RefCell,
+    future, io,
+    rc::Weak,
+    time::{Duration, Instant},
+};
+
+use futures::{
+    StreamExt,
+    channel::mpsc,
+    future::{AbortHandle, Abortable, Either, select},
+};
+use kernel_rust_protocol as rpc;
+use muonswan_proto as proto;
+
+use super::{
+    convert, network,
+    state::{Shared, State},
+    tunnel, underlay,
+};
+
+pub fn spawn_tunnel(
+    shared: Weak<RefCell<State>>,
+    id: u32,
+    device: tunnel::Device,
+) -> AbortHandle {
+    let (abort, registration) = AbortHandle::new_pair();
+    compio::runtime::spawn(async move {
+        if let Ok(Err(error)) =
+            Abortable::new(egress(&shared, id, device), registration).await
+        {
+            eprintln!("muonswan: tunnel {id} receive failed: {error}");
+            if let Some(shared) = shared.upgrade() {
+                shared.borrow_mut().fail();
+            }
+        }
+    })
+    .detach();
+    abort
+}
+
+async fn egress(
+    shared: &Weak<RefCell<State>>,
+    id: u32,
+    device: tunnel::Device,
+) -> io::Result<()> {
+    loop {
+        let packet = tunnel::read(&device).await?;
+        let Some(shared) = shared.upgrade() else { return Ok(()) };
+        let outbound = {
+            let mut state = shared.borrow_mut();
+            let Some(link) = state.tunnels.get_mut(&id) else { return Ok(()) };
+            let now = Instant::now();
+            let output = link.endpoint.handle_outbound(now, packet);
+            let acquire = match output {
+                Err(proto::PacketError::Acquire { policy, template, flow }) => {
+                    use std::collections::btree_map::Entry;
+                    let send = match link.last_acquire.entry(policy) {
+                        Entry::Occupied(mut entry) => {
+                            // coalesce traffic to a trap while charon is starting negotiation.
+                            if now.duration_since(*entry.get()) < Duration::from_secs(2) {
+                                false
+                            } else {
+                                entry.insert(now);
+                                true
+                            }
+                        }
+                        Entry::Vacant(entry) => {
+                            entry.insert(now);
+                            true
+                        }
+                    };
+                    send.then(|| convert::acquire(flow, template.reqid))
+                }
+                _ => None,
+            };
+            let deliver = match output {
+                Ok(proto::Outbound::Esp { association, packet }) => link
+                    .sas
+                    .iter()
+                    .find(|sa| sa.engine == association)
+                    .and_then(|sa| sa.output.clone())
+                    .map(|output| (output, association.destination, packet)),
+                _ => None,
+            };
+            if let Some(event) = acquire {
+                state.push_event(event);
+            }
+            state.drain_link_events(id);
+            deliver
+        };
+        if let Some((sender, destination, packet)) = outbound
+            && let Err(error) = sender.send(destination, packet).await
+        {
+            // routing and MTU changes can invalidate an individual datagram.
+            eprintln!("muonswan: sending ESP to {destination}: {error}");
+        }
+    }
+}
+
+pub async fn ingress(shared: Shared, receiver: underlay::Receiver) -> io::Result<()> {
+    let mut buffer = Vec::new();
+    loop {
+        let (packet, identity) = receiver.recv(buffer).await?;
+        buffer = packet;
+        let deliver = {
+            let mut state = shared.borrow_mut();
+            let Some(id) =
+                identity.and_then(|identity| state.inbound.get(&identity).copied())
+            else {
+                continue;
+            };
+            let State { local, tunnels, .. } = &mut *state;
+            let Some(link) = tunnels.get_mut(&id) else { continue };
+            let result = link.endpoint.handle_inbound(
+                Instant::now(),
+                std::mem::take(&mut buffer),
+                |flow| {
+                    if local.contains(&flow.endpoints.destination()) {
+                        proto::InboundDirection::Local
+                    } else {
+                        proto::InboundDirection::Forward
+                    }
+                },
+            );
+            let deliver = match result {
+                Ok(proto::Inbound::Ip { packet, association: Some(_), .. }) => {
+                    Some((link.device.clone(), packet))
+                }
+                _ => None,
+            };
+            state.drain_link_events(id);
+            deliver
+        };
+        if let Some((device, packet)) = deliver
+            && let Err(error) = tunnel::write(&device, packet).await
+        {
+            eprintln!("muonswan: delivering clear packet to TUN: {error}");
+        }
+    }
+}
+
+pub async fn timers(shared: Shared, mut wake: mpsc::Receiver<()>) -> io::Result<()> {
+    loop {
+        let deadline = shared.borrow().deadline();
+        let sleep = Box::pin(async {
+            match deadline {
+                Some(deadline) => compio::time::sleep_until(deadline).await,
+                None => future::pending::<()>().await,
+            }
+        });
+        match select(wake.next(), sleep).await {
+            Either::Left((None, _)) => return Ok(()),
+            _ => shared.borrow_mut().advance(Instant::now()),
+        }
+    }
+}
+
+pub async fn watch_addresses(
+    shared: Shared,
+    socket: compio::runtime::fd::PollFd<netlink_sys::Socket>,
+) -> io::Result<()> {
+    loop {
+        network::changed(&socket).await?;
+        let local = network::local_addresses()?;
+        let mut state = shared.borrow_mut();
+        if local != state.local {
+            state.local = local;
+            state.push_event(rpc::Event::Roam { address_changed: true });
+        }
+    }
+}
