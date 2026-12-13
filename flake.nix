@@ -2,6 +2,11 @@
   description = "MuonSwan userspace IPsec backend";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # use the same revision for charon's plugin and the daemon's RPC types.
+  inputs.kernel-rust = {
+    url = "github:NickCao/strongswan-kernel-rust/58fb93f22aa56a94b11fd5a5414cdcac84a50e89";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
   inputs.rust-overlay = {
     url = "github:oxalica/rust-overlay";
     inputs.nixpkgs.follows = "nixpkgs";
@@ -10,12 +15,16 @@
   outputs =
     {
       self,
+      kernel-rust,
       nixpkgs,
       rust-overlay,
       ...
     }:
     let
-      forSystems = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+      forSystems = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
     in
     {
       nixosModules.default = import ./contrib/nixos.nix self;
@@ -39,10 +48,12 @@
             };
             cargoLock = {
               lockFile = ./Cargo.lock;
-              outputHashes."kernel-rust-protocol-0.1.0" =
-                "sha256-ZazMt5j8O2nLwVioc4ltDeQtBoUCQ8taCaFMGOOr4Es=";
+              outputHashes."kernel-rust-protocol-0.1.0" = kernel-rust.narHash;
             };
-            cargoBuildFlags = [ "-p" "muonswan" ];
+            cargoBuildFlags = [
+              "-p"
+              "muonswan"
+            ];
             postInstall = ''
               install -Dm644 contrib/muonswan.service "$out/lib/systemd/system/muonswan.service"
               substituteInPlace "$out/lib/systemd/system/muonswan.service" \
@@ -57,6 +68,7 @@
         in
         {
           inherit muonswan;
+          inherit (kernel-rust.packages.${system}) strongswan kernel-rust-plugin;
           default = muonswan;
         }
       );

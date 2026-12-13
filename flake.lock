@@ -1,5 +1,26 @@
 {
   "nodes": {
+    "kernel-rust": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796606735,
+        "narHash": "sha256-ZazMt5j8O2nLwVioc4ltDeQtBoUCQ8taCaFMGOOr4Es=",
+        "owner": "NickCao",
+        "repo": "strongswan-kernel-rust",
+        "rev": "58fb93f22aa56a94b11fd5a5414cdcac84a50e89",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NickCao",
+        "repo": "strongswan-kernel-rust",
+        "rev": "58fb93f22aa56a94b11fd5a5414cdcac84a50e89",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1795234589,
@@ -18,6 +39,7 @@
     },
     "root": {
       "inputs": {
+        "kernel-rust": "kernel-rust",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }
