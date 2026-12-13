@@ -10,6 +10,28 @@ let
   ike = cfg.strongswan;
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   group = "muonswan-ipsec";
+  # require the backend and avoid plugins that manage the host network
+  # or open a second control socket alongside VICI.
+  plugins = [
+    "kernel-rust!"
+    "random"
+    "nonce"
+    "x509"
+    "revocation"
+    "constraints"
+    "pubkey"
+    "pkcs1"
+    "pkcs7"
+    "pem"
+    "openssl"
+    "pkcs8"
+    "chapoly"
+    "kdf"
+    "drbg"
+    "socket-default"
+    "vici"
+    "counters"
+  ];
 in
 {
   options.services.muonswan = {
@@ -52,14 +74,9 @@ in
               port = 0
               port_nat_t = ${toString ike.port}
               install_routes = no
-              load_modular = yes
+              load = ${lib.concatStringsSep " " plugins}
               plugins {
-                include ${packages.strongswan}/share/strongswan/templates/config/plugins/*.conf
-                kernel-netlink {
-                  load = no
-                }
                 kernel-rust {
-                  load = yes
                   socket = /run/muonswan/kernel.sock
                 }
               }
