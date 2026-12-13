@@ -61,7 +61,7 @@ pub fn sa(
     }
     if config.inbound {
         // the replay window is negotiated/configured and cannot be silently reduced.
-        association.replay_window = u8::try_from(config.replay_window)
+        association.replay_window = u16::try_from(config.replay_window)
             .ok()
             .and_then(proto::ReplayWindowSize::new)
             .ok_or(rpc::Error::Kernel(libc::EOPNOTSUPP))?;

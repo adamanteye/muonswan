@@ -1,4 +1,4 @@
-use std::num::NonZeroU8;
+use std::num::NonZeroU16;
 
 use super::PacketError;
 
@@ -23,31 +23,44 @@ impl SequenceMode {
 
 /// the number of sequence numbers retained by the inbound replay window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReplayWindowSize(NonZeroU8);
+pub struct ReplayWindowSize(NonZeroU16);
 
 impl ReplayWindowSize {
-    /// construct a window between 1 and 128 packets, inclusive.
-    pub fn new(packets: u8) -> Option<Self> {
-        // the replay bitmap has exactly 128 bits.
-        NonZeroU8::new(packets).filter(|size| size.get() <= 128).map(Self)
+    /// construct a window between 1 and 4096 packets, inclusive.
+    pub fn new(packets: u16) -> Option<Self> {
+        // bound the bitmap allocation per SA while accepting ranet's 4096-packet window.
+        NonZeroU16::new(packets).filter(|size| size.get() <= 4096).map(Self)
     }
 }
 
 impl Default for ReplayWindowSize {
     fn default() -> Self {
-        Self(NonZeroU8::new(64).unwrap())
+        Self(NonZeroU16::new(64).unwrap())
     }
 }
 
 pub struct Window {
     width: u64,
     highest: u64,
-    seen: u128,
+    seen: Box<[u64]>,
 }
 
 impl Window {
     pub fn new(size: ReplayWindowSize) -> Self {
-        Self { width: size.0.get().into(), highest: 0, seen: 0 }
+        let width = size.0.get();
+        // one spare word keeps the oldest partial block intact when the
+        // highest sequence advances into the next block (RFC 6479).
+        let words = usize::from(width.div_ceil(64)) + 1;
+        Self {
+            width: width.into(),
+            highest: 0,
+            seen: vec![0; words].into_boxed_slice(),
+        }
+    }
+
+    /// map an absolute block of 64 sequence numbers into the circular bitmap.
+    fn slot(&self, block: u64) -> usize {
+        (block % self.seen.len() as u64) as usize
     }
 
     pub fn check(&self, mode: SequenceMode, low: u32) -> Result<u64, PacketError> {
@@ -62,7 +75,8 @@ impl Window {
         }
         if let Some(distance) = self.highest.checked_sub(sequence) {
             // packets outside the window or already authenticated cannot be accepted.
-            if distance >= self.width || self.seen & (1 << distance) != 0 {
+            let word = self.seen[self.slot(sequence / 64)];
+            if distance >= self.width || word & (1 << (sequence % 64)) != 0 {
                 return Err(PacketError::Replay);
             }
         }
@@ -87,13 +101,21 @@ impl Window {
 
     pub fn commit(&mut self, sequence: u64) {
         // only authenticated packets can move the window or consume an entry.
-        if let Some(distance) = self.highest.checked_sub(sequence) {
-            self.seen |= 1 << distance;
-        } else {
-            let advance = sequence - self.highest;
-            self.seen =
-                if advance >= self.width { 1 } else { (self.seen << advance) | 1 };
+        let block = sequence / 64;
+        if sequence > self.highest {
+            // a jump past the entire window retires every old sequence.
+            // otherwise clear only the blocks newly entering the window.
+            if sequence - self.highest >= self.width {
+                self.seen.fill(0);
+            } else {
+                for next in self.highest / 64 + 1..=block {
+                    let slot = self.slot(next);
+                    self.seen[slot] = 0;
+                }
+            }
             self.highest = sequence;
         }
+        let slot = self.slot(block);
+        self.seen[slot] |= 1 << (sequence % 64);
     }
 }

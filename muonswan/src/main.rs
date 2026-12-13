@@ -18,7 +18,7 @@
 //! addresses and routes on the TUN through the host network configuration.
 //!
 //! the daemon handles tunnel ESP with AES-GCM (128- or 256-bit keys) or
-//! ChaCha20-Poly1305. inbound replay windows range from 1 to 128 packets.
+//! ChaCha20-Poly1305. inbound replay windows range from 1 to 4096 packets.
 //! current control-plane coverage excludes IP-TFS, IPComp, IKE virtual
 //! addresses, in-place MOBIKE migration and ICMP error forwarding.
 
