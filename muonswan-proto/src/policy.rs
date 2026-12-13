@@ -112,13 +112,17 @@ pub struct Selector {
 }
 
 impl Selector {
-    fn matches(&self, flow: Flow) -> bool {
-        self.source
-            .is_none_or(|prefix| prefix.contains(flow.endpoints.source()))
+    /// match fields present in every fragment of the same datagram.
+    fn matches_addresses(&self, endpoints: Endpoints) -> bool {
+        self.source.is_none_or(|prefix| prefix.contains(endpoints.source()))
             && self
                 .destination
-                .is_none_or(|prefix| prefix.contains(flow.endpoints.destination()))
-            && self.protocol.is_none_or(|protocol| protocol == flow.protocol)
+                .is_none_or(|prefix| prefix.contains(endpoints.destination()))
+    }
+
+    /// match fields available only for a complete datagram.
+    fn matches_transport(&self, flow: Flow) -> bool {
+        self.protocol.is_none_or(|protocol| protocol == flow.protocol)
             && self.source_ports.as_ref().is_none_or(|ports| {
                 flow.ports.is_some_and(|(source, _)| ports.contains(&source))
             })
@@ -198,14 +202,46 @@ impl Database {
         direction: Direction,
         flow: Flow,
     ) -> Result<&mut Entry, PacketError> {
+        self.candidates(direction, flow.endpoints)
+            .find(|entry| entry.policy.selector.matches_transport(flow))
+            .ok_or(PacketError::NoPolicy)
+    }
+
+    /// decide a fragment's policy only when the addresses alone suffice.
+    pub fn lookup_fragment(
+        &mut self,
+        direction: Direction,
+        endpoints: Endpoints,
+    ) -> Result<&mut Entry, PacketError> {
+        let entry = self
+            .candidates(direction, endpoints)
+            .next()
+            .ok_or(PacketError::NoPolicy)?;
+        let selector = &entry.policy.selector;
+        // never skip a potentially matching transport rule to use a later
+        // wildcard. apply this restriction even to the first fragment.
+        if selector.protocol.is_some()
+            || selector.source_ports.is_some()
+            || selector.destination_ports.is_some()
+        {
+            return Err(PacketError::Fragment);
+        }
+        Ok(entry)
+    }
+
+    /// visit policies covering the addresses in priority order.
+    fn candidates(
+        &mut self,
+        direction: Direction,
+        endpoints: Endpoints,
+    ) -> impl Iterator<Item = &mut Entry> {
         let start = self
             .policies
             .partition_point(|entry| entry.policy.direction < direction);
         // RFC 4301 requires an explicit disposition before forwarding a packet.
         self.policies[start..]
             .iter_mut()
-            .take_while(|entry| entry.policy.direction == direction)
-            .find(|entry| entry.policy.selector.matches(flow))
-            .ok_or(PacketError::NoPolicy)
+            .take_while(move |entry| entry.policy.direction == direction)
+            .filter(move |entry| entry.policy.selector.matches_addresses(endpoints))
     }
 }

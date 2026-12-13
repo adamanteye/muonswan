@@ -16,6 +16,8 @@
 //! supports AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305 with full-length tags.
 //! the driver supplies reassembled datagrams with finalized IPv4 header checksums
 //! and manages routing, PMTU discovery, fragmentation, and key negotiation.
+//! [Endpoint::handle_inbound_by_address] can return authenticated inner fragments
+//! for host reassembly when the ingress policy needs no transport fields.
 //! tunnel output uses a hop limit of 64 and sets the IPv4 Don't Fragment flag by default.
 //! the current transform coverage leaves AH, IPComp, ESP-in-TCP, transform bundles,
 //! and the Linux XFRM netlink ABI for future work.

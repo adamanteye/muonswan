@@ -1,8 +1,8 @@
 use std::{net::SocketAddr, num::NonZeroU16, time::Instant};
 
 use super::super::{
-    Action, Direction, Encapsulation, Flow, InboundDirection, PacketError, SaDirection,
-    SaId, Template, esp,
+    Action, Direction, Encapsulation, Endpoints, Flow, InboundDirection, PacketError,
+    SaDirection, SaId, Template, esp,
     ip::{DUMMY, ESP, Packet, UDP},
     wire::{self, UdpPayload},
 };
@@ -31,7 +31,7 @@ pub enum Inbound {
         direction: InboundDirection,
         /// the authenticated association, if the datagram was protected by ESP.
         association: Option<SaId>,
-        /// the complete clear IP datagram.
+        /// the clear IP packet, possibly a fragment for address-based routing.
         packet: Vec<u8>,
     },
     /// a UDP-encapsulated IKE message for the key manager.
@@ -99,8 +99,35 @@ impl Endpoint {
     pub fn handle_inbound(
         &mut self,
         now: Instant,
-        mut packet: Vec<u8>,
+        packet: Vec<u8>,
         route: impl FnOnce(&Flow) -> InboundDirection,
+    ) -> Result<Inbound, PacketError> {
+        self.receive(now, packet, |_, flow| {
+            // the flow-based API promises a complete upper-layer header.
+            flow.map(route).ok_or(PacketError::Fragment)
+        })
+    }
+
+    /// receive an IP datagram with an address-only routing decision.
+    ///
+    /// authenticated tunnel fragments may pass to a host that handles reassembly
+    /// when the first applicable policy depends only on the IP addresses.
+    /// outer packets and transport-mode payloads still require reassembly.
+    pub fn handle_inbound_by_address(
+        &mut self,
+        now: Instant,
+        packet: Vec<u8>,
+        route: impl FnOnce(Endpoints) -> InboundDirection,
+    ) -> Result<Inbound, PacketError> {
+        self.receive(now, packet, |endpoints, _| Ok(route(endpoints)))
+    }
+
+    /// authenticate the wire packet before applying cleartext ingress policy.
+    fn receive(
+        &mut self,
+        now: Instant,
+        mut packet: Vec<u8>,
+        route: impl FnOnce(Endpoints, Option<&Flow>) -> Result<InboundDirection, PacketError>,
     ) -> Result<Inbound, PacketError> {
         self.handle_timeout(now);
         let outer = Packet::parse(&packet)?;
@@ -114,7 +141,13 @@ impl Endpoint {
                 let Some(port) =
                     destination.filter(|port| self.udp.contains(&(address, *port)))
                 else {
-                    return self.deliver(packet, flow, route, None);
+                    return self.deliver(
+                        packet,
+                        outer.endpoints,
+                        Some(flow),
+                        route,
+                        None,
+                    );
                 };
                 let (source, payload) = wire::udp_payload(outer, &packet)?;
                 match payload {
@@ -133,7 +166,7 @@ impl Endpoint {
             }
             _ => {
                 let flow = Flow::from_packet(outer, &packet)?;
-                return self.deliver(packet, flow, route, None);
+                return self.deliver(packet, outer.endpoints, Some(flow), route, None);
             }
         };
         let data = &mut packet[offset..];
@@ -157,19 +190,26 @@ impl Endpoint {
         }
         let ip =
             wire::restore(&mut packet, outer, template.mode, options, offset, len, next)?;
-        let flow = Flow::from_packet(ip, &packet)?;
-        self.deliver(packet, flow, route, Some((id, template)))
+        // a fragment's first payload bytes need not be transport ports.
+        let flow =
+            (!ip.fragmented).then(|| Flow::from_packet(ip, &packet)).transpose()?;
+        self.deliver(packet, ip.endpoints, flow, route, Some((id, template)))
     }
 
+    /// require the selected rule to authorize the exact protection received.
     fn deliver(
         &mut self,
         packet: Vec<u8>,
-        flow: Flow,
-        route: impl FnOnce(&Flow) -> InboundDirection,
+        endpoints: Endpoints,
+        flow: Option<Flow>,
+        route: impl FnOnce(Endpoints, Option<&Flow>) -> Result<InboundDirection, PacketError>,
         protection: Option<(SaId, Template)>,
     ) -> Result<Inbound, PacketError> {
-        let direction = route(&flow);
-        let entry = self.policies.lookup(direction.into(), flow)?;
+        let direction = route(endpoints, flow.as_ref())?;
+        let entry = match flow {
+            Some(flow) => self.policies.lookup(direction.into(), flow)?,
+            None => self.policies.lookup_fragment(direction.into(), endpoints)?,
+        };
         // ingress policy must agree with the packet's actual protection.
         let association = match (entry.policy.action, protection) {
             (Action::Bypass, None) => None,

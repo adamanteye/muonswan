@@ -57,6 +57,8 @@ pub struct Header {
 #[derive(Clone, Copy)]
 pub struct Packet {
     pub endpoints: Endpoints,
+    /// true when upper-layer selectors cannot be read without reassembly.
+    pub fragmented: bool,
     pub upper: Header,
     pub transport: Header,
     pub traffic_class: u8,
@@ -66,6 +68,10 @@ pub struct Packet {
 impl Packet {
     pub fn parse(bytes: &[u8]) -> Result<Self, PacketError> {
         let ip = Self::parse_prefix(bytes)?;
+        // only authenticated tunnel payloads can defer reassembly to the host.
+        if ip.fragmented {
+            return Err(PacketError::Fragment);
+        }
         // packet boundaries must agree with the IP header to prevent a second interpretation.
         if ip.len != bytes.len() {
             return Err(PacketError::MalformedIp);
@@ -73,6 +79,7 @@ impl Packet {
         Ok(ip)
     }
 
+    /// parse an inner packet, allowing ESP padding and IP fragments.
     pub fn parse_prefix(bytes: &[u8]) -> Result<Self, PacketError> {
         match bytes.first().map(|byte| byte >> 4) {
             Some(4) => Self::parse_v4(bytes),
@@ -95,15 +102,14 @@ impl Packet {
         if checksum(&bytes[..header_len], 0) != 0 {
             return Err(PacketError::MalformedIp);
         }
-        // the caller must reassemble datagrams before selectors and ESP consume them.
-        if u16::from_be_bytes([fixed[6], fixed[7]]) & 0x3fff != 0 {
-            return Err(PacketError::Fragment);
-        }
+        // either a nonzero offset or the more-fragments flag marks a fragment.
+        let fragmented = u16::from_be_bytes([fixed[6], fixed[7]]) & 0x3fff != 0;
         let source = Ipv4Addr::new(fixed[12], fixed[13], fixed[14], fixed[15]);
         let destination = Ipv4Addr::new(fixed[16], fixed[17], fixed[18], fixed[19]);
         let upper = Header { protocol: fixed[9], offset: header_len, field: 9 };
         Ok(Self {
             endpoints: Endpoints::V4(source, destination),
+            fragmented,
             upper,
             transport: upper,
             traffic_class: fixed[1],
@@ -117,6 +123,7 @@ impl Packet {
         let len = 40 + usize::from(u16::from_be_bytes([fixed[4], fixed[5]]));
         let bytes = bytes.get(..len).ok_or(PacketError::MalformedIp)?;
         let mut upper = Header { protocol: fixed[6], offset: 40, field: 6 };
+        let mut fragmented = false;
         let mut final_options = None;
         loop {
             match upper.protocol {
@@ -132,12 +139,13 @@ impl Packet {
                 }
                 44 => {
                     // RFC 6946 permits an atomic fragment to be processed as a whole datagram.
-                    // actual fragments require reassembly before policy and ESP processing.
+                    // stop at a real fragment since its payload may start mid-header.
                     let fragment = bytes[upper.offset..]
                         .first_chunk::<8>()
                         .ok_or(PacketError::MalformedIp)?;
                     if u16::from_be_bytes([fragment[2], fragment[3]]) & 0xfff9 != 0 {
-                        return Err(PacketError::Fragment);
+                        fragmented = true;
+                        break;
                     }
                     final_options = None;
                     upper = Header {
@@ -169,6 +177,7 @@ impl Packet {
                     fixed[24..40].try_into().unwrap(),
                 )),
             ),
+            fragmented,
             upper,
             // ESP goes before options for the final destination and after routing headers.
             transport: final_options.unwrap_or(upper),

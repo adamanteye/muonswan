@@ -114,11 +114,11 @@ pub async fn ingress(shared: Shared, receiver: underlay::Receiver) -> io::Result
             };
             let State { local, tunnels, .. } = &mut *state;
             let Some(link) = tunnels.get_mut(&id) else { continue };
-            let result = link.endpoint.handle_inbound(
+            let result = link.endpoint.handle_inbound_by_address(
                 Instant::now(),
                 std::mem::take(&mut buffer),
-                |flow| {
-                    if local.contains(&flow.endpoints.destination()) {
+                |endpoints| {
+                    if local.contains(&endpoints.destination()) {
                         proto::InboundDirection::Local
                     } else {
                         proto::InboundDirection::Forward
