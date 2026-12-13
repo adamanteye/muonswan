@@ -1,6 +1,6 @@
 //! implement the kernel-rust control-plane service.
 
-use std::rc::Rc;
+use std::{io, rc::Rc};
 
 use kernel_rust_protocol::{
     self as rpc, Kernel, context::Context, notification::Notification,
@@ -28,8 +28,11 @@ impl Service {
 
     pub fn disconnected(&self) {
         let mut state = self.shared.borrow_mut();
+        // a clean close already released ownership, as did any previous failed session.
         if state.check(&self.owner).is_ok() {
-            state.reset();
+            state.fail(io::Error::other(
+                "kernel-rust session disconnected without closing",
+            ));
         }
     }
 

@@ -1,6 +1,6 @@
 //! connection ownership and the strongSwan eventfd queue.
 
-use std::{collections::VecDeque, rc::Rc};
+use std::{collections::VecDeque, io, rc::Rc};
 
 use kernel_rust_protocol::{self as rpc, notification::Notification};
 
@@ -18,8 +18,8 @@ impl State {
         owner: Rc<Notification>,
         config: rpc::SessionConfig,
     ) -> rpc::Result<()> {
-        // a connection owns its policy, SA and notification state for the session's lifetime.
-        if self.session.is_some() {
+        // never grant ownership to a second client or while shutting down after failure.
+        if self.session.is_some() || self.failure.is_none() {
             return Err(rpc::Error::SessionBusy);
         }
         self.session = Some(Session { owner, config, events: VecDeque::new() });
@@ -51,26 +51,26 @@ impl State {
         self.wake_timer();
     }
 
-    pub fn fail(&mut self) {
-        if let Some(session) = &self.session {
-            let _ = session.owner.notify();
-        }
+    /// retire the session and wake main so systemd can restart both services.
+    /// charon cannot replay the lost SAs and policies on a new connection.
+    pub fn fail(&mut self, error: io::Error) {
         self.reset();
+        if let Some(failure) = self.failure.take() {
+            let _ = failure.send(error);
+        }
     }
 
     pub fn push_event(&mut self, event: rpc::Event) {
         let Some(session) = &mut self.session else { return };
         // an undrained queue must not grow indefinitely or silently lose a hard expiry.
         if session.events.len() >= 4096 {
-            eprintln!("muonswan: event queue overflow, retiring the session");
-            self.fail();
+            self.fail(io::Error::other("kernel-rust event queue overflow"));
             return;
         }
         if session.events.is_empty()
             && let Err(error) = session.owner.notify()
         {
-            eprintln!("muonswan: eventfd notification failed: {error}");
-            self.reset();
+            self.fail(io::Error::other(format!("eventfd notification failed: {error}")));
             return;
         }
         session.events.push_back(event);

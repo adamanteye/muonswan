@@ -30,11 +30,11 @@ pub fn spawn_tunnel(
     compio::runtime::spawn(async move {
         if let Ok(Err(error)) =
             Abortable::new(egress(&shared, id, device), registration).await
+            && let Some(shared) = shared.upgrade()
         {
-            eprintln!("muonswan: tunnel {id} receive failed: {error}");
-            if let Some(shared) = shared.upgrade() {
-                shared.borrow_mut().fail();
-            }
+            shared
+                .borrow_mut()
+                .fail(io::Error::other(format!("tunnel {id} receive failed: {error}")));
         }
     })
     .detach();

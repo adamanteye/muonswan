@@ -9,7 +9,10 @@ use std::{
     time::Instant,
 };
 
-use futures::{channel::mpsc, future::AbortHandle};
+use futures::{
+    channel::{mpsc, oneshot},
+    future::AbortHandle,
+};
 use kernel_rust_protocol as rpc;
 use muonswan_proto as proto;
 
@@ -62,6 +65,7 @@ pub struct State {
     pub local: BTreeSet<IpAddr>,
     pub sender: underlay::Sender,
     timer: mpsc::Sender<()>,
+    failure: Option<oneshot::Sender<io::Error>>,
 }
 
 impl State {
@@ -69,6 +73,7 @@ impl State {
         settings: Settings,
         sender: underlay::Sender,
         timer: mpsc::Sender<()>,
+        failure: oneshot::Sender<io::Error>,
     ) -> io::Result<Shared> {
         Ok(Rc::new(RefCell::new(Self {
             settings,
@@ -79,6 +84,7 @@ impl State {
             local: network::local_addresses()?,
             sender,
             timer,
+            failure: Some(failure),
         })))
     }
 

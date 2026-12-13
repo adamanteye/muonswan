@@ -33,7 +33,11 @@ use std::{
 
 use clap::Parser;
 use compio::net::UnixListener;
-use futures::{FutureExt, StreamExt, channel::mpsc, stream::FuturesUnordered};
+use futures::{
+    FutureExt, StreamExt,
+    channel::{mpsc, oneshot},
+    stream::FuturesUnordered,
+};
 
 mod convert;
 mod dataplane;
@@ -127,9 +131,10 @@ async fn main() -> io::Result<()> {
     let receivers = underlay::Receiver::all()?;
     let addresses = network::monitor()?;
     let (timer, wake) = mpsc::channel(1);
+    let (failure, mut failed) = oneshot::channel();
     let sender = underlay::Sender::new()?;
     let settings = state::Settings { mtu: cli.mtu, prefix: cli.ifname_prefix };
-    let shared = state::State::new(settings, sender, timer)?;
+    let shared = state::State::new(settings, sender, timer, failure)?;
     let tasks = FuturesUnordered::new();
     for receiver in receivers {
         tasks.push(dataplane::ingress(shared.clone(), receiver));
@@ -138,6 +143,7 @@ async fn main() -> io::Result<()> {
     sd_notify::notify(&[sd_notify::NotifyState::Ready])?;
     eprintln!("muonswan: listening on {}", cli.socket.display());
     let result = futures::select! {
+        error = failed => Err(error.unwrap_or_else(io::Error::other)),
         result = transport::listen(listener, shared.clone()).fuse() => result,
         result = tasks.select_next_some() => result,
         result = dataplane::timers(shared.clone(), wake).fuse() => result,
