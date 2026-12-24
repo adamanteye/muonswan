@@ -29,6 +29,8 @@ netlink-sys = "0.8"
 nix = { version = "0.32", features = ["net", "uio", "user"] }
 rustix = { version = "1.1", features = ["event", "fs", "net", "time"] }
 sd-notify = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_vici = "0.1.5"
 socket2 = { version = "0.6", features = ["all"] }
 tarpc = "0.38"
 zeroize = "1.9"

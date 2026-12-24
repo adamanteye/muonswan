@@ -841,6 +841,8 @@ dependencies = [
  "nix 0.32.0",
  "rustix",
  "sd-notify",
+ "serde",
+ "serde_vici",
  "socket2",
  "tarpc",
  "zeroize",
@@ -1118,6 +1120,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1179,6 +1187,19 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_vici"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9be0b840f6a07854c330bd3b909c767cbaa21a72810e62d7680d114a028121d4"
+dependencies = [
+ "bytes",
+ "itoa",
+ "num_enum",
+ "ryu",
+ "serde",
 ]
 
 [[package]]

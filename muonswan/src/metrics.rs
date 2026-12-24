@@ -13,6 +13,7 @@ use muonswan_proto::{PacketError, SaDirection};
 use super::state::{Sa, State};
 
 mod render;
+mod vici;
 
 #[derive(Default)]
 struct Counts {
