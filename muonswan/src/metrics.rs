@@ -12,8 +12,11 @@ use muonswan_proto::{PacketError, SaDirection};
 
 use super::state::{Sa, State};
 
+mod http;
 mod render;
 mod vici;
+
+pub use http::start;
 
 #[derive(Default)]
 struct Counts {

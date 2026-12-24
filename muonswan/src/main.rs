@@ -17,6 +17,11 @@
 //! an ID of 42 creates `ranet0000002a` with the default prefix. assign overlay
 //! addresses and routes on the TUN through the host network configuration.
 //!
+//! enable `--metrics-listen [::]:9464` only on a trusted network. the plain HTTP
+//! endpoint at `/metrics` reports inner traffic by outer address family. allow
+//! access to charon's VICI socket for peer labels from the remote IKE identity.
+//! traffic scraped before identification stays under `unknown`.
+//!
 //! the daemon handles tunnel ESP with AES-GCM (128- or 256-bit keys) or
 //! ChaCha20-Poly1305. inbound replay windows range from 1 to 4096 packets.
 //! current control-plane coverage excludes IP-TFS, IPComp, IKE virtual
@@ -24,6 +29,7 @@
 
 use std::{
     io,
+    net::SocketAddr,
     os::unix::{
         fs::{MetadataExt, PermissionsExt},
         net::UnixListener as StdListener,
@@ -66,6 +72,16 @@ struct Cli {
     /// name prefix for the eight hexadecimal digits of the interface ID.
     #[arg(long, default_value = "ranet", value_parser = parse_prefix)]
     ifname_prefix: String,
+    /// expose Prometheus metrics on this address, e.g. [::]:9464 for dual stack.
+    #[arg(long, env = "MUONSWAN_METRICS_LISTEN")]
+    metrics_listen: Option<SocketAddr>,
+    /// charon VICI socket for authenticated peer labels when metrics are enabled.
+    #[arg(
+        long,
+        default_value = "/run/strongswan/charon.vici",
+        env = "MUONSWAN_VICI_SOCKET"
+    )]
+    vici_socket: PathBuf,
 }
 
 fn parse_prefix(prefix: &str) -> Result<String, String> {
@@ -136,6 +152,9 @@ async fn main() -> io::Result<()> {
     let sender = underlay::Sender::new()?;
     let settings = state::Settings { mtu: cli.mtu, prefix: cli.ifname_prefix };
     let shared = state::State::new(settings, sender, timer, failure)?;
+    if let Some(address) = cli.metrics_listen {
+        metrics::start(shared.clone(), address, cli.vici_socket)?;
+    }
     let tasks = FuturesUnordered::new();
     for receiver in receivers {
         tasks.push(dataplane::ingress(shared.clone(), receiver));

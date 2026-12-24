@@ -37,6 +37,17 @@ in
   options.services.muonswan = {
     enable = lib.mkEnableOption "the MuonSwan userspace IPsec backend";
     package = lib.mkPackageOption packages "muonswan" { };
+    metricsListen = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "[::]:9464";
+      description = "Prometheus listen address. Leave unset to disable metrics.";
+    };
+    viciSocket = lib.mkOption {
+      type = lib.types.path;
+      default = "/run/strongswan/charon.vici";
+      description = "Local charon VICI socket for resolving metric labels.";
+    };
     strongswan = {
       enable = lib.mkEnableOption "strongSwan with the matching kernel-rust plugin";
       port = lib.mkOption {
@@ -55,6 +66,13 @@ in
         systemd.packages = [ cfg.package ];
         systemd.services.muonswan.wantedBy = [ "multi-user.target" ];
       }
+
+      (lib.mkIf (cfg.metricsListen != null) {
+        systemd.services.muonswan.environment = {
+          MUONSWAN_METRICS_LISTEN = cfg.metricsListen;
+          MUONSWAN_VICI_SOCKET = toString cfg.viciSocket;
+        };
+      })
 
       (lib.mkIf ike.enable {
         # the matching charon searches for plugins in the system profile.
