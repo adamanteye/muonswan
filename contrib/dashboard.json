@@ -1,0 +1,1247 @@
+{
+  "uid": "muonswan",
+  "title": "MuonSwan",
+  "description": "User-space IPsec tunnel health, delivered traffic and packet drops. Family refers to the outer IP header.",
+  "tags": [
+    "ipsec",
+    "network"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 42,
+  "refresh": "30s",
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values(up{job=\"muonswan\"}, instance)",
+        "query": {
+          "query": "label_values(up{job=\"muonswan\"}, instance)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 1,
+        "sort": 5,
+        "multi": false,
+        "includeAll": false,
+        "options": []
+      },
+      {
+        "name": "org",
+        "label": "Organization",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values({__name__=~\"muonswan_tunnel_sas|muonswan_packet_drops_total\",job=\"muonswan\",instance=\"$instance\"}, org)",
+        "query": {
+          "query": "label_values({__name__=~\"muonswan_tunnel_sas|muonswan_packet_drops_total\",job=\"muonswan\",instance=\"$instance\"}, org)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 1,
+        "sort": 5,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": []
+      },
+      {
+        "name": "peer",
+        "label": "Peer",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values({__name__=~\"muonswan_tunnel_sas|muonswan_packet_drops_total\",job=\"muonswan\",instance=\"$instance\",org=~\"$org\"}, peer)",
+        "query": {
+          "query": "label_values({__name__=~\"muonswan_tunnel_sas|muonswan_packet_drops_total\",job=\"muonswan\",instance=\"$instance\",org=~\"$org\"}, peer)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 1,
+        "sort": 5,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": []
+      },
+      {
+        "name": "family",
+        "label": "Outer family",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values({__name__=~\"muonswan_tunnel_sas|muonswan_packet_drops_total\",job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\"}, family)",
+        "query": {
+          "query": "label_values({__name__=~\"muonswan_tunnel_sas|muonswan_packet_drops_total\",job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\"}, family)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 1,
+        "sort": 5,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Scrape",
+      "description": "Can Prometheus reach this instance?",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"muonswan\",instance=\"$instance\"}",
+          "instant": true,
+          "range": false,
+          "legendFormat": "Scrape"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 0,
+                  "text": "Down",
+                  "color": "red"
+                },
+                "1": {
+                  "index": 1,
+                  "text": "Up",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "value": 1,
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "charon session",
+      "description": "Does charon own the kernel-rust session?",
+      "gridPos": {
+        "x": 3,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "muonswan_session_connected{job=\"muonswan\",instance=\"$instance\"}",
+          "instant": true,
+          "range": false,
+          "legendFormat": "charon session"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 0,
+                  "text": "Offline",
+                  "color": "red"
+                },
+                "1": {
+                  "index": 1,
+                  "text": "Connected",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "value": 1,
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active peers",
+      "description": "Distinct organizations and peers with at least one two-way tunnel. Unresolved identities are excluded.",
+      "gridPos": {
+        "x": 7,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(count by (org, peer) ((sum by (org, peer, family) ((muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",peer!=\"unknown\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"} > bool 0)) == 2))) or on() (0 * (up{job=\"muonswan\",instance=\"$instance\"} == 1))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "Active peers"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Two-way tunnels",
+      "description": "One per organization, peer and outer family with SAs in both directions. Overlapping SAs count once.",
+      "gridPos": {
+        "x": 11,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count((sum by (org, peer, family) ((muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"} > bool 0)) == 2)) or on() (0 * (up{job=\"muonswan\",instance=\"$instance\"} == 1))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "Two-way tunnels"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "value": 1,
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "One-way tunnels",
+      "description": "Only one direction has an installed SA. Check the tunnel table for the missing direction.",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count((sum by (org, peer, family) ((muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"} > bool 0)) == 1)) or on() (0 * (up{job=\"muonswan\",instance=\"$instance\"} == 1))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "One-way tunnels"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Drops in 5m",
+      "description": "Estimated packets discarded in the last five minutes. Includes drops before peer identification when all filters are selected.",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(muonswan_packet_drops_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"}[5m])) or on() (0 * (up{job=\"muonswan\",instance=\"$instance\"} == 1))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "Drops in 5m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Throughput",
+      "description": "Delivered inner IP traffic in bits per second. Excludes ESP and UDP headers.",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction) (rate(muonswan_tunnel_bytes_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"}[$__rate_interval])) * 8",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "lineInterpolation": "linear",
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "inbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Inbound"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "outbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Outbound"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Packet rate",
+      "description": "Inner packets delivered to the TUN or sent successfully over the underlay.",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction) (rate(muonswan_tunnel_packets_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"}[$__rate_interval]))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "lineInterpolation": "linear",
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "inbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Inbound"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "outbound"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Outbound"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Two-way tunnels by family",
+      "description": "Counts each peer once per outer address family while both directions have installed SAs.",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count by (family) ((sum by (org, peer, family) ((muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"} > bool 0)) == 2))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{family}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ipv4"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "IPv4"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ipv6"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "IPv6"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Drops by reason",
+      "description": "Packet discard rate. The unknown label covers packets that could not be attributed to a peer.",
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (reason) (rate(muonswan_packet_drops_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"}[$__rate_interval]))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "lineInterpolation": "linear",
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "bargauge",
+      "title": "Busiest peers",
+      "description": "Combined inbound and outbound inner traffic across selected outer families.",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 10,
+        "h": 10
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(topk(10, sum by (org, peer) (rate(muonswan_tunnel_bytes_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"}[$__rate_interval])) * 8))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{org}} · {{peer}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "namePlacement": "left"
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Drop breakdown",
+      "description": "Five-minute estimates and cumulative counts since the process started. Only reasons that have occurred are listed.",
+      "gridPos": {
+        "x": 10,
+        "y": 20,
+        "w": 14,
+        "h": 10
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (direction, reason) (increase(muonswan_packet_drops_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"}[5m]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (direction, reason) (muonswan_packet_drops_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true
+          },
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Drops in 5m"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "value": 1,
+                      "color": "orange"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Drops in 5m",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "direction": 0,
+              "reason": 1,
+              "Value #A": 2,
+              "Value #B": 3
+            },
+            "renameByName": {
+              "direction": "Direction",
+              "reason": "Reason",
+              "Value #A": "Drops in 5m",
+              "Value #B": "Since start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Tunnel status",
+      "description": "Each row is a peer and outer family seen by this process. Inactive means both SAs have gone away. More than one SA in a direction can occur during rekeying. Click a peer to focus the dashboard.",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 15
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (org, peer, family) ((muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"} > bool 0))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (org, peer, family) (muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\",direction=\"inbound\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (org, peer, family) (muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\",direction=\"outbound\"})",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (org, peer, family) (rate(muonswan_tunnel_bytes_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\",direction=\"inbound\"}[$__rate_interval])) * 8",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "E",
+          "expr": "sum by (org, peer, family) (rate(muonswan_tunnel_bytes_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\",direction=\"outbound\"}[$__rate_interval])) * 8",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "F",
+          "expr": "(sum by (org, peer, family) (increase(muonswan_packet_drops_total{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"}[5m])) or (0 * sum by (org, peer, family) ((muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"} > bool 0)))) and sum by (org, peer, family) ((muonswan_tunnel_sas{job=\"muonswan\",instance=\"$instance\",org=~\"$org\",peer=~\"$peer\",family=~\"$family\"} > bool 0))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true
+          },
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Peer"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus on this peer",
+                    "url": "/d/muonswan/muonswan?${__url_time_range}&${instance:queryparam}&var-org=${__data.fields.Organization:percentencode}&var-peer=${__value.raw:percentencode}&var-family=${__data.fields.Family:percentencode}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "index": 0,
+                        "text": "Inactive",
+                        "color": "orange"
+                      },
+                      "1": {
+                        "index": 1,
+                        "text": "One-way",
+                        "color": "red"
+                      },
+                      "2": {
+                        "index": 2,
+                        "text": "Two-way",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(Inbound|Outbound)$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Drops in 5m"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "value": 1,
+                      "color": "orange"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Drops in 5m",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "org": 0,
+              "peer": 1,
+              "family": 2,
+              "Value #A": 3,
+              "Value #B": 4,
+              "Value #C": 5,
+              "Value #D": 6,
+              "Value #E": 7,
+              "Value #F": 8
+            },
+            "renameByName": {
+              "org": "Organization",
+              "peer": "Peer",
+              "family": "Family",
+              "Value #A": "State",
+              "Value #B": "Inbound SAs",
+              "Value #C": "Outbound SAs",
+              "Value #D": "Inbound",
+              "Value #E": "Outbound",
+              "Value #F": "Drops in 5m"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
