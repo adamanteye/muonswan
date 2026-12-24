@@ -10,7 +10,9 @@ use std::{
 
 use muonswan_proto::{PacketError, SaDirection};
 
-use super::state::Sa;
+use super::state::{Sa, State};
+
+mod render;
 
 #[derive(Default)]
 struct Counts {

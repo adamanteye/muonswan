@@ -16,7 +16,7 @@ use kernel_rust_protocol as rpc;
 use muonswan_proto as proto;
 
 use super::{
-    convert, network,
+    convert, metrics, network,
     state::{Shared, State},
     tunnel, underlay,
 };
@@ -48,12 +48,17 @@ async fn egress(
 ) -> io::Result<()> {
     loop {
         let packet = tunnel::read(&device).await?;
+        let bytes = packet.len();
         let Some(shared) = shared.upgrade() else { return Ok(()) };
         let outbound = {
             let mut state = shared.borrow_mut();
-            let Some(link) = state.tunnels.get_mut(&id) else { return Ok(()) };
+            let State { tunnels, metrics, .. } = &mut *state;
+            let Some(link) = tunnels.get_mut(&id) else { return Ok(()) };
             let now = Instant::now();
             let output = link.endpoint.handle_outbound(now, packet);
+            if let (Some(registry), Err(error)) = (metrics, &output) {
+                registry.outbound_drop(&link.sas, *error);
+            }
             let acquire = match output {
                 Err(proto::PacketError::Acquire { policy, template, flow }) => {
                     use std::collections::btree_map::Entry;
@@ -77,12 +82,16 @@ async fn egress(
                 _ => None,
             };
             let deliver = match output {
-                Ok(proto::Outbound::Esp { association, packet }) => link
-                    .sas
-                    .iter()
-                    .find(|sa| sa.engine == association)
-                    .and_then(|sa| sa.output.clone())
-                    .map(|output| (output, association.destination, packet)),
+                Ok(proto::Outbound::Esp { association, packet }) => {
+                    link.sas.iter().find(|sa| sa.engine == association).and_then(|sa| {
+                        Some((
+                            sa.output.clone()?,
+                            association.destination,
+                            packet,
+                            sa.account.clone(),
+                        ))
+                    })
+                }
                 _ => None,
             };
             if let Some(event) = acquire {
@@ -91,11 +100,14 @@ async fn egress(
             state.drain_link_events(id);
             deliver
         };
-        if let Some((sender, destination, packet)) = outbound
-            && let Err(error) = sender.send(destination, packet).await
-        {
-            // routing and MTU changes can invalidate an individual datagram.
-            eprintln!("muonswan: sending ESP to {destination}: {error}");
+        if let Some((sender, destination, packet, account)) = outbound {
+            let result = sender.send(destination, packet).await;
+            if let Some(account) = account {
+                account.record(bytes, &result, "send");
+            }
+            if let Err(error) = result {
+                eprintln!("muonswan: sending ESP to {destination}: {error}");
+            }
         }
     }
 }
@@ -107,12 +119,18 @@ pub async fn ingress(shared: Shared, receiver: underlay::Receiver) -> io::Result
         buffer = packet;
         let deliver = {
             let mut state = shared.borrow_mut();
-            let Some(id) =
-                identity.and_then(|identity| state.inbound.get(&identity).copied())
-            else {
+            let State { local, tunnels, inbound, metrics, .. } = &mut *state;
+            let Some(key) = identity else { continue };
+            let Some(entry) = inbound.get(&key) else {
+                // unmatched raw UDP includes unrelated traffic, IKE and keepalives.
+                if receiver.native_esp()
+                    && let Some(registry) = metrics
+                {
+                    registry.unknown_spi(key.0);
+                }
                 continue;
             };
-            let State { local, tunnels, .. } = &mut *state;
+            let id = entry.interface;
             let Some(link) = tunnels.get_mut(&id) else { continue };
             let result = link.endpoint.handle_inbound_by_address(
                 Instant::now(),
@@ -127,17 +145,28 @@ pub async fn ingress(shared: Shared, receiver: underlay::Receiver) -> io::Result
             );
             let deliver = match result {
                 Ok(proto::Inbound::Ip { packet, association: Some(_), .. }) => {
-                    Some((link.device.clone(), packet))
+                    Some((link.device.clone(), packet, entry.account.clone()))
+                }
+                Err(error) => {
+                    if let Some(account) = &entry.account {
+                        account.dropped(metrics::reason(error));
+                    }
+                    None
                 }
                 _ => None,
             };
             state.drain_link_events(id);
             deliver
         };
-        if let Some((device, packet)) = deliver
-            && let Err(error) = tunnel::write(&device, packet).await
-        {
-            eprintln!("muonswan: delivering clear packet to TUN: {error}");
+        if let Some((device, packet, account)) = deliver {
+            let bytes = packet.len();
+            let result = tunnel::write(&device, packet).await;
+            if let Some(account) = account {
+                account.record(bytes, &result, "tun_write");
+            }
+            if let Err(error) = result {
+                eprintln!("muonswan: delivering clear packet to TUN: {error}");
+            }
         }
     }
 }

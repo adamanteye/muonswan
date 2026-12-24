@@ -79,6 +79,10 @@ impl Output {
 }
 
 impl Receiver {
+    pub fn native_esp(&self) -> bool {
+        self.protocol == ESP
+    }
+
     pub fn all() -> io::Result<Vec<Self>> {
         [false, true]
             .into_iter()
