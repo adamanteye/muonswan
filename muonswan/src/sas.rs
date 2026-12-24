@@ -7,7 +7,7 @@ use muonswan_proto as proto;
 
 use super::{
     convert, network,
-    state::{Reservation, Sa, Shared, State},
+    state::{Inbound, Reservation, Sa, Shared, State},
     underlay::ESP,
 };
 
@@ -89,6 +89,10 @@ impl State {
             )?)
         };
         let interface = id.interface_id;
+        let account = self
+            .metrics
+            .as_ref()
+            .map(|registry| registry.account(id.dst.address, association.direction));
         let link = self.ensure(shared, interface)?;
         let engine = match link.endpoint.install_parallel(now, association, key) {
             Ok(id) => id,
@@ -106,9 +110,9 @@ impl State {
         {
             link.endpoint.bind_udp(id.dst.address, destination);
         }
-        link.sas.push(Sa { id, engine, output });
+        link.sas.push(Sa { id, engine, output, account: account.clone() });
         if config.inbound {
-            self.inbound.insert(inbound_key, interface);
+            self.inbound.insert(inbound_key, Inbound { interface, account });
             self.reservations.remove(&inbound_key);
         }
         self.drain_link_events(interface);

@@ -16,7 +16,7 @@ use futures::{
 use kernel_rust_protocol as rpc;
 use muonswan_proto as proto;
 
-use super::{dataplane, network, policies::Policies, tunnel, underlay};
+use super::{dataplane, metrics, network, policies::Policies, tunnel, underlay};
 
 mod session;
 
@@ -24,6 +24,11 @@ use session::Session;
 
 pub type Shared = Rc<RefCell<State>>;
 pub type InboundKey = (IpAddr, proto::Spi);
+
+pub struct Inbound {
+    pub interface: u32,
+    pub account: Option<Rc<metrics::Account>>,
+}
 
 pub struct Settings {
     pub mtu: u16,
@@ -49,6 +54,7 @@ pub struct Sa {
     pub id: rpc::SaId,
     pub engine: proto::SaId,
     pub output: Option<Rc<underlay::Output>>,
+    pub account: Option<Rc<metrics::Account>>,
 }
 
 pub struct Reservation {
@@ -59,8 +65,9 @@ pub struct Reservation {
 pub struct State {
     pub settings: Settings,
     session: Option<Session>,
+    pub metrics: Option<metrics::Registry>,
     pub tunnels: BTreeMap<u32, Tunnel>,
-    pub inbound: BTreeMap<InboundKey, u32>,
+    pub inbound: BTreeMap<InboundKey, Inbound>,
     pub reservations: BTreeMap<InboundKey, Reservation>,
     pub local: BTreeSet<IpAddr>,
     pub sender: underlay::Sender,
@@ -78,6 +85,7 @@ impl State {
         Ok(Rc::new(RefCell::new(Self {
             settings,
             session: None,
+            metrics: None,
             tunnels: BTreeMap::new(),
             inbound: BTreeMap::new(),
             reservations: BTreeMap::new(),
@@ -86,6 +94,10 @@ impl State {
             timer,
             failure: Some(failure),
         })))
+    }
+
+    pub fn connected(&self) -> bool {
+        self.session.is_some()
     }
 
     pub fn ensure(&mut self, shared: &Shared, id: u32) -> io::Result<&mut Tunnel> {
@@ -162,7 +174,7 @@ impl Tunnel {
     fn collect_events(
         &mut self,
         id: u32,
-        inbound: &mut BTreeMap<InboundKey, u32>,
+        inbound: &mut BTreeMap<InboundKey, Inbound>,
         pending: &mut Vec<rpc::Event>,
     ) {
         while let Some(event) = self.endpoint.poll_event() {
@@ -183,7 +195,7 @@ impl Tunnel {
                     self.sas.swap_remove(index);
                     let key = (engine.destination, engine.spi);
                     if engine.direction == proto::SaDirection::Inbound
-                        && inbound.get(&key) == Some(&id)
+                        && inbound.get(&key).is_some_and(|entry| entry.interface == id)
                     {
                         inbound.remove(&key);
                     }

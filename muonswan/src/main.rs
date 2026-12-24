@@ -41,6 +41,7 @@ use futures::{
 
 mod convert;
 mod dataplane;
+mod metrics;
 mod network;
 mod policies;
 mod sas;
